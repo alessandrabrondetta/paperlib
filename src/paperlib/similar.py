@@ -9,9 +9,31 @@ updated incrementally. It is marked stale when papers change and refits on the n
 `like` (a few seconds, once) rather than slowing down every `search`.
 """
 
+import collections
 import json
 import os
 import pickle
+
+TFIDF_RECIPE = 2     # bump when the text fed to the vectoriser changes
+REPEAT_MIN = 4       # a line this frequent in one paper is page furniture
+REPEAT_MINLEN = 12   # ...if long enough that the repetition is not chance
+
+
+def declutter(body):
+    """Drop lines that repeat within one document — page furniture, not content.
+
+    A preprint watermark or a journal running head appears on every page, so it lands
+    in the vector many times over. TF-IDF then *rewards* it: boilerplate confined to
+    one publisher's subset of the library scores as highly distinctive rather than as
+    noise, and `paper like` starts answering "what else did I download from here".
+
+    Repetition within a single document is the giveaway, so this needs no per-publisher
+    pattern list — it catches Wiley, JSTOR and Elsevier furniture the same way.
+    """
+    lines = [ln.strip() for ln in body.split("\n")]
+    seen = collections.Counter(ln for ln in lines if len(ln) >= REPEAT_MINLEN)
+    return "\n".join(ln for ln in lines
+                     if not (len(ln) >= REPEAT_MINLEN and seen[ln] >= REPEAT_MIN))
 
 
 def _sklearn_version():
@@ -25,10 +47,14 @@ def _stamp_path(lib):
 
 def _stamp_matches(lib):
     """A pickle written by a different scikit-learn may unpickle to something subtly
-    wrong. Refit instead of trusting it."""
+    wrong. Refit instead of trusting it — and likewise when the recipe changed, or a
+    cache built from the old text would be reused and the change would appear to have
+    had no effect."""
     try:
         with open(_stamp_path(lib), encoding="utf-8") as f:
-            return json.load(f).get("sklearn") == _sklearn_version()
+            stamp = json.load(f)
+        return (stamp.get("sklearn") == _sklearn_version()
+                and stamp.get("recipe") == TFIDF_RECIPE)
     except (OSError, ValueError):
         return False
 
@@ -58,8 +84,10 @@ def fit(lib, con, rebuild=False):
     if not rows:
         return False
 
-    texts = ["%s %s %s %s" % (r["title"], r["title"], r["abstract"], r["b"])
-             for r in rows]
+    # declutter() shapes the vectors only — the FTS index still holds every word, so
+    # `paper search "biorxiv"` keeps finding these papers. Search is meant to be literal.
+    texts = ["%s %s %s %s" % (r["title"], r["title"], r["abstract"],
+                              declutter(r["b"])) for r in rows]
     try:
         vec = _vectorizer(len(rows))
         X = vec.fit_transform(texts)
@@ -72,7 +100,8 @@ def fit(lib, con, rebuild=False):
     with open(lib.tfidf_vec, "wb") as f:
         pickle.dump(vec, f)
     with open(_stamp_path(lib), "w", encoding="utf-8") as f:
-        json.dump({"sklearn": _sklearn_version(), "docs": len(rows)}, f)
+        json.dump({"sklearn": _sklearn_version(), "recipe": TFIDF_RECIPE,
+                   "docs": len(rows)}, f)
     open(lib.tfidf_flag, "w").close()
     if os.path.exists(lib.stale):
         os.remove(lib.stale)

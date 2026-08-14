@@ -10,6 +10,11 @@ import re
 
 MAX_CHARS = 400_000
 NO_TEXT = 500
+MIN_CHARS_PER_PAGE = 100  # a scanned book still emits its page numbers, and over
+                          # 500 pages that alone clears NO_TEXT
+OCR_MAX_PAGES = 300       # past this it is a book: OCR costs many minutes, and
+                          # full-text search of a textbook is rarely what you want.
+                          # It stays title-only, and `stats` says so.
 
 ABSTRACT_RE = re.compile(
     r"\bA\s?B\s?S\s?T\s?R\s?A\s?C\s?T\b|\bAbstract\b|\bSummary\b", re.I)
@@ -53,8 +58,17 @@ def find_year(head, meta):
     return dm.group(0) if dm else ""
 
 
+def md5_hasher():
+    """Change detection only — never a security check. Saying so explicitly keeps it
+    working on FIPS-mode systems, where a plain hashlib.md5() raises."""
+    try:
+        return hashlib.md5(usedforsecurity=False)
+    except TypeError:  # builds that do not accept the keyword
+        return hashlib.md5()
+
+
 def md5(path):
-    h = hashlib.md5()
+    h = md5_hasher()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
@@ -85,20 +99,33 @@ def extract(job):
         pages = doc.page_count
         doc.close()
 
-        # image-only scan? hand it to an OCR backend. The PDF is only ever read.
-        # ocr: 0 = has a text layer, 1 = OCR succeeded, 2 = tried and gave up
+        # Is there a real text layer? An absolute floor is not enough on its own: a
+        # scanned 500-page book still emits one page number per page, and that alone
+        # clears NO_TEXT while leaving the document effectively empty. Density catches
+        # those. `not truncated` is the guard that matters — a genuine book we stopped
+        # reading at MAX_CHARS shows a low density purely because we stopped, and
+        # without it every long textbook would be queued for OCR it does not need.
+        txt = len(body.strip())
+        truncated = len(body) >= MAX_CHARS
+        blank = txt < NO_TEXT or (not truncated and pages
+                                  and txt / pages < MIN_CHARS_PER_PAGE)
+
+        # ocr: 0 = has a text layer, 1 = OCR succeeded, 2 = tried or declined
         ocr = 0
-        if len(body.strip()) < NO_TEXT and ocr_langs:
+        if blank and ocr_langs:
             from . import ocr as ocr_mod
             if ocr_mod.backend() is not None:
+                # 2 before the attempt, so a document we decline to OCR because it is
+                # too long still reports as unsearchable instead of silently vanishing
                 ocr = 2
-                try:
-                    text, _score = ocr_mod.ocr_pdf_gated(full, tuple(ocr_langs))
-                    if len(text.strip()) >= NO_TEXT:
-                        body = text[:MAX_CHARS]
-                        ocr = 1
-                except Exception:  # noqa: BLE001 - a failed OCR is not a failed index
-                    pass
+                if pages <= OCR_MAX_PAGES:
+                    try:
+                        text, _score = ocr_mod.ocr_pdf_gated(full, tuple(ocr_langs))
+                        if len(text.strip()) >= NO_TEXT:
+                            body = text[:MAX_CHARS]
+                            ocr = 1
+                    except Exception:  # noqa: BLE001 - a failed OCR is not a failed index
+                        pass
 
         head = body[:6000]
 

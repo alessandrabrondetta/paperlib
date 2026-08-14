@@ -17,6 +17,11 @@
     --status-critical: #d03b3b;
     --cloud: #b9b8b2;
     --cloud-strong: #8a8983;
+    /* Dots are drawn small and translucent so overlap accumulates into tone —
+       density you can read, not a flat blob. The value must differ per theme:
+       lowering alpha on a dark ground pushes toward the background much harder,
+       so one fixed number looks right on light and washed out on dark. */
+    --cloud-alpha: .42;
   }
   @media (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) {
@@ -31,6 +36,7 @@
       --status-critical: #d03b3b;
       --cloud: #4e4e4b;
       --cloud-strong: #86857f;
+      --cloud-alpha: .58;
     }
   }
   :root[data-theme="dark"] {
@@ -38,6 +44,7 @@
     --surface-1: #1a1a19; --surface-2: #232322;
     --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #9a998f;
     --rule: #3a3a38; --series-1: #3987e5; --cloud: #4e4e4b; --cloud-strong: #7d7c76;
+    --cloud-alpha: .58;
   }
   * { box-sizing: border-box; }
   body {
@@ -151,6 +158,10 @@ the layout script.</p>
 const DATA = __DATA__;
 const LIBPATH = "__LIBPATH__";
 const pts = DATA.points, clusters = DATA.clusters;
+// Sub-clusters with nothing distinctive to say are not emitted, so this is sparse.
+const subs = new Map((DATA.subclusters || []).map(s => [s.id, s]));
+const TITLE_ZOOM = 3.2;   // past this, region names give way to sub-topics
+const TITLE_MAX = 16;     // most sub-labels drawn at once
 const tops = [...new Set(pts.map(p => p.f.split("/")[0]))]
   .map(f => [f, pts.filter(p => p.f.split("/")[0] === f).length])
   .sort((a, b) => b[1] - a[1]);
@@ -193,6 +204,15 @@ const sy = p => PAD + (1 - p.y) * (H - 2 * PAD) * view.k + view.y;
 
 function css(n) { return getComputedStyle(document.body).getPropertyValue(n).trim(); }
 
+const hintEl = document.querySelector(".hint");
+function hintRect() {           // in canvas coordinates, with a little breathing room
+  if (!hintEl) return null;
+  const h = hintEl.getBoundingClientRect(), c = cv.getBoundingClientRect();
+  if (!h.width) return null;
+  return { x: h.left - c.left - 8, y: h.top - c.top - 6,
+           w: h.width + 16, h: h.height + 12 };
+}
+
 function draw() {
   ctx.clearRect(0, 0, W, H);
   const cloud = css("--cloud-strong"), accent = css("--series-1"),
@@ -201,10 +221,11 @@ function draw() {
   const on = anyFilter();
   let shown = 0;
 
+  const cloudA = parseFloat(css("--cloud-alpha")) || .5;
   for (const p of pts) {                                  // the cloud
     if (on && matches(p)) { shown++; continue; }
-    ctx.beginPath(); ctx.arc(sx(p), sy(p), 3, 0, 6.284);
-    ctx.fillStyle = cloud; ctx.globalAlpha = on ? .45 : .8; ctx.fill();
+    ctx.beginPath(); ctx.arc(sx(p), sy(p), 2.4, 0, 6.284);
+    ctx.fillStyle = cloud; ctx.globalAlpha = on ? cloudA * .5 : cloudA; ctx.fill();
   }
   ctx.globalAlpha = 1;
 
@@ -217,28 +238,76 @@ function draw() {
     }
   }
 
-  if (!on && !oddEl.checked) {                             // cluster labels, collision-avoided
+  if (!on && !oddEl.checked) {                             // labels, collision-avoided
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.font = "600 12px ui-sans-serif, -apple-system, sans-serif";
     const placed = [];
-    const hits = (a) => placed.some(b =>
+    // The "scroll to zoom" hint is HTML sitting over the canvas, so the collision
+    // list has to know about it or a label lands underneath and reads as garbage.
+    const hb = hintRect();
+    if (hb) placed.push(hb);
+    const hits = a => placed.some(b =>
       a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y);
-    for (const c of [...clusters].sort((a, b) => b.n - a.n)) {
-      const X = PAD + c.x * (W - 2 * PAD) * view.k + view.x;
-      const Y0 = PAD + (1 - c.y) * (H - 2 * PAD) * view.k + view.y;
-      if (X < -60 || X > W + 60 || Y0 < -30 || Y0 > H + 30) continue;
-      const w = ctx.measureText(c.label).width + 10;
-      let box = null;
-      for (const dy of [0, -17, 17, -34, 34, -51, 51]) {   // nudge vertically, then give up
-        const cand = { x: X - w / 2, y: Y0 + dy - 9, w, h: 18 };
-        if (!hits(cand)) { box = cand; break; }
+    // A box centred on a point near the edge overflows the frame and gets clipped.
+    const inside = a => a.x >= 3 && a.y >= 3 && a.x + a.w <= W - 3 && a.y + a.h <= H - 3;
+
+    // Returns true only when the label was actually drawn, so callers can cap
+    // placements rather than candidates.
+    const put = (text, X, Y, size, alpha) => {
+      ctx.font = `600 ${size}px ui-sans-serif, -apple-system, sans-serif`;
+      const w = ctx.measureText(text).width + 10, h = size + 6, step = h + 2;
+      for (const dy of [0, -step, step, -2 * step, 2 * step, -3 * step, 3 * step]) {
+        const box = { x: X - w / 2, y: Y + dy - h / 2, w, h };
+        if (!inside(box) || hits(box)) continue;
+        placed.push(box);
+        ctx.fillStyle = surf; ctx.globalAlpha = .82;
+        ctx.fillRect(box.x, box.y, box.w, box.h);
+        ctx.globalAlpha = alpha; ctx.fillStyle = ink;
+        ctx.fillText(text, X, box.y + h / 2);
+        ctx.globalAlpha = 1;
+        return true;
       }
-      if (!box) continue;
-      placed.push(box);
-      ctx.fillStyle = surf; ctx.globalAlpha = .82;
-      ctx.fillRect(box.x, box.y, box.w, box.h);
-      ctx.globalAlpha = 1; ctx.fillStyle = ink;
-      ctx.fillText(c.label, X, box.y + 9);
+      return false;
+    };
+
+    if (view.k < TITLE_ZOOM) {
+      // Region names, sized by how much of the library each speaks for. Log scale:
+      // cluster sizes are heavily skewed, so a linear ramp would flatten everything
+      // below the largest one or two.
+      const ns = clusters.map(c => c.n);
+      const lo = Math.log(Math.min(...ns)), span = Math.log(Math.max(...ns)) - lo || 1;
+      for (const c of [...clusters].sort((a, b) => b.n - a.n)) {
+        const X = PAD + c.x * (W - 2 * PAD) * view.k + view.x;
+        const Y = PAD + (1 - c.y) * (H - 2 * PAD) * view.k + view.y;
+        const t = (Math.log(c.n) - lo) / span;
+        put(c.label, X, Y, 11 + 4 * t, .62 + .38 * t);
+      }
+    } else {
+      // Zoomed in: sub-topics. Anchored to the centroid of each sub-cluster's
+      // VISIBLE members, not to its fixed centre — at 6x the viewport covers about
+      // 1/36 of the map, so almost no fixed centre falls inside it and the labels
+      // would vanish exactly when they became useful.
+      const bucket = new Map();
+      for (const p of pts) {
+        if (p.s == null || !subs.has(p.s)) continue;
+        const X = sx(p), Y = sy(p);
+        if (X < 0 || X > W || Y < 0 || Y > H) continue;
+        let b = bucket.get(p.s);
+        if (!b) bucket.set(p.s, b = { n: 0, X: 0, Y: 0 });
+        b.n++; b.X += X; b.Y += Y;
+      }
+      const cx = W / 2, cy = H / 2, cand = [];
+      for (const [sid, b] of bucket) {
+        if (b.n < 2) continue;              // one stray dot does not name a region
+        const X = b.X / b.n, Y = b.Y / b.n;
+        cand.push({ label: subs.get(sid).label, X, Y, n: b.n,
+                    d: (X - cx) * (X - cx) + (Y - cy) * (Y - cy) });
+      }
+      cand.sort((a, b) => b.n - a.n || a.d - b.d);
+      let drawn = 0;
+      for (const c of cand) {
+        if (drawn >= TITLE_MAX) break;
+        if (put(c.label, c.X, c.Y, 12, .85)) drawn++;
+      }
     }
   }
 
@@ -284,7 +353,15 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
 function show(p) {
-  const url = "file://" + encodeURI(LIBPATH + "/" + p.p);
+  // encodeURI leaves "?" and "#" unescaped — in a URL they start the query and
+  // the fragment, but in a file path they are ordinary characters. Without this
+  // a title like "Can Centaur truly simulate human cognition? ..." produces a
+  // URL the browser cuts at the "?", and the link silently does nothing.
+  // Escaped after encodeURI rather than per-segment with encodeURIComponent,
+  // which would also encode ":" — and ":" is how macOS stores a "/" shown in
+  // Finder, so libraries using that convention have hundreds of paths with one.
+  const url = "file://" + encodeURI(LIBPATH + "/" + p.p)
+    .replace(/\?/g, "%3F").replace(/#/g, "%23");
   panel.innerHTML =
     `<h2>${esc(p.t)}</h2>
      <div class="meta">${esc(p.f)}${p.y_ ? " · " + p.y_ : ""}${p.n ? " · " + p.n + " pages" : ""}

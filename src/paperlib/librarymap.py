@@ -13,6 +13,21 @@ import re
 
 W = 66  # tree lines are dot-padded to this width
 
+
+def _fence_safe(name):
+    """A folder name on its way into the ``` tree block.
+
+    A backtick in a folder name would close the fence early, and the next `paper map`
+    looks for the fence by index — so it would rewrite the wrong span and eat the
+    hand-written prose this file exists to hold. Swapped 1:1, so padding still lines up.
+    """
+    return name.replace("`", "'")
+
+
+def _cell(name):
+    """A folder name in a Markdown table cell, where `|` ends the cell too."""
+    return _fence_safe(name).replace("|", "\\|")
+
 HEADER = """# Papers Library — Map
 
 *{total} papers · {folders} folders*
@@ -82,7 +97,7 @@ def _tree(path, out, stem=""):
     kids.sort(key=lambda k: (-(k[1] + k[2]), k[0].lower()))
     for i, (name, own, nested, full) in enumerate(kids):
         last = i == len(kids) - 1
-        label = stem + ("└── " if last else "├── ") + name + "/"
+        label = stem + ("└── " if last else "├── ") + _fence_safe(name) + "/"
         val = "%d + %d nested" % (own, nested) if nested else str(own)
         out.append(label + "." * max(3, W - len(label) - len(val)) + val)
         if nested:
@@ -102,7 +117,8 @@ def survey(lib):
         nfold += sum(len(ds) for _, ds, _ in _walk(full)) + 1
         counts[d] = n
         total += n
-        lines.append("%-51s[%d paper%s]" % (d + "/", n, "" if n == 1 else "s"))
+        lines.append("%-51s[%d paper%s]"
+                     % (_fence_safe(d) + "/", n, "" if n == 1 else "s"))
         if own:
             lines.append("│   (%d at this level)" % own)
         _tree(full, lines)
@@ -121,7 +137,8 @@ def write_map(lib):
     tree = "\n".join(lines)
 
     if not os.path.exists(lib.map_md):
-        table = "\n".join("| %s | %d |  |" % (d, n) for d, n in counts.items())
+        table = "\n".join("| %s | %d |  |" % (_cell(d), n)
+                          for d, n in counts.items())
         io.open(lib.map_md, "w", encoding="utf-8").write(
             HEADER.format(total=total, folders=nfold, table=table, tree=tree))
         return total, nfold, "created"
@@ -140,7 +157,9 @@ def write_map(lib):
         s = s.rstrip() + "\n\n---\n\n## Full tree\n\n```\n" + tree + "\n```\n"
 
     for d, n in counts.items():  # counts table, if there is one
-        s = re.sub(r"(\|\s\*?\*?%s\*?\*?\s\|\s)\d+(\s\|)" % re.escape(d),
+        # _cell(), not the raw name: that is the form actually written to the file,
+        # so anything else would quietly stop updating those rows.
+        s = re.sub(r"(\|\s\*?\*?%s\*?\*?\s\|\s)\d+(\s\|)" % re.escape(_cell(d)),
                    r"\g<1>%d\g<2>" % n, s)
     s = re.sub(r"\*\d+ papers · \d+ folders",
                "*%d papers · %d folders" % (total, nfold), s)

@@ -15,6 +15,7 @@ LANGS = {"en": "eng", "it": "ita", "de": "deu", "fr": "fra",
          "es": "spa", "pt": "por", "zh": "chi_sim", "ja": "jpn", "ko": "kor"}
 
 _INSTALLED = None
+_LANGS_CACHE = None
 
 
 def available():
@@ -25,12 +26,17 @@ def available():
 
 
 def _installed_langs():
-    try:
-        r = subprocess.run(["tesseract", "--list-langs"],
-                           capture_output=True, text=True, timeout=30)
-        return set(r.stdout.split()[1:])
-    except Exception:  # noqa: BLE001
-        return set()
+    """Probed once per process: `recognize` runs per page, and shelling out for the
+    language list on every page of a 200-page scan doubles the process count."""
+    global _LANGS_CACHE
+    if _LANGS_CACHE is None:
+        try:
+            r = subprocess.run(["tesseract", "--list-langs"],
+                               capture_output=True, text=True, timeout=30)
+            _LANGS_CACHE = set(r.stdout.split()[1:])
+        except Exception:  # noqa: BLE001
+            _LANGS_CACHE = set()
+    return _LANGS_CACHE
 
 
 def recognize(png, langs=("en",)):

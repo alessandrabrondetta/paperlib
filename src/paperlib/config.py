@@ -114,6 +114,9 @@ class Library:
         self.tfidf_vec = os.path.join(self.home, "tfidf_vec.pkl")
         self.map_md = os.path.join(root, "_LIBRARY-MAP.md")
         self.topic_html = os.path.join(root, "_TOPIC-MAP.html")
+        # fingerprint of the paths the topic map was drawn from, so a later run can
+        # tell that its frozen file:// links no longer point anywhere
+        self.topic_sig = os.path.join(self.home, "topic-map.sig")
 
     def ensure_home(self):
         os.makedirs(self.home, exist_ok=True)

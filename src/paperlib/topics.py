@@ -11,14 +11,27 @@ import json
 import os
 import re
 
+from . import report
+
 MIN_DOCS = 12          # below this the layout is meaningless
 MAX_PAIRWISE = 6000    # the misfile check is O(n^2); skip it on huge libraries
 
+# Terms that look highly distinctive to TF-IDF but name a decade, a journal or a
+# page of front matter. Finer clusters surface boilerplate the coarse ones averaged
+# away, so this list is shared by both label passes. Deliberately absent: "science"
+# and "nature" — those are real topic words here.
 JUNK = re.compile(
     r"jstor|wiley|onlinelibrary|elsevier|springer|sciencedirect|"
     r"doi|http|www|\.org|\.com|downloaded|licen|copyright|reserved|permission|"
     r"archive|stable|preface|chapter|volume|issue|press|publish|author|university|"
-    r"della|delle|degli|sono|come|essere|questo|nella|^pdf$|^page", re.I)
+    r"della|delle|degli|sono|come|essere|questo|nella|^pdf$|^page|"
+    # citation debris: "wang et", "al 2025", bare years
+    r"\bet\b|\bal \d{4}\b|^al\b|\b(?:19|20)\d\d\b|"
+    # DOI fragments — the tokeniser splits "10.1073" into "10" and "1073"
+    r"\b\d{3,}\b|"
+    # venue names and front matter
+    r"\bpnas\b|\bbiorxiv\b|\bmedrxiv\b|\bisbn\b|\bsi appendix\b|\bip address\b|"
+    r"\bplos\b|a1{4,}|\bindicates acceptance\b|\b95 ci\b|\bcontents\b", re.I)
 JUNKY = re.compile(
     r"\b(terms|org|library|conditions|com|range|content|dell|alla|edition)\b", re.I)
 
@@ -27,6 +40,19 @@ def template():
     from importlib.resources import files
     return files("paperlib.templates").joinpath("map_template.html").read_text(
         encoding="utf-8")
+
+
+def _script_safe(dumped):
+    """Hide `</` in something already JSON-encoded, so a paper's title, folder name
+    or body text cannot close the <script> block it is embedded in. `\\/` is a legal
+    escape in both JSON strings and JS string literals, so nothing changes on read.
+    """
+    return dumped.replace("</", "<\\/")
+
+
+def _js_string(s):
+    """A Python string escaped for pasting *between the quotes* of a JS literal."""
+    return _script_safe(json.dumps(s, ensure_ascii=False)[1:-1])
 
 
 def build(lib, con, verbose=True):
@@ -77,6 +103,13 @@ def build(lib, con, verbose=True):
     K = int(max(2, min(16, n // 25)))
     lab = KMeans(n_clusters=K, n_init=10, random_state=0).fit(Z).labels_
 
+    # A second, finer pass. These are the labels shown once you zoom past the region
+    # names — sub-topics, not paper titles: the jump from ~16 region names straight to
+    # every filename skips the level you actually want, which is "which corner of this
+    # region am I in". Roughly 20 papers each, scaled like K and never above n.
+    K2 = int(min(max(8, min(96, n // 20)), n))
+    sub_lab = KMeans(n_clusters=K2, n_init=6, random_state=0).fit(Z).labels_
+
     # label each cluster by the terms most over-represented in it
     Xa = np.asarray(Xn.mean(axis=0)).ravel()
     clusters = []
@@ -112,7 +145,8 @@ def build(lib, con, verbose=True):
                             (doc_id,)).fetchone()["b"] or "")
         pts.append({"x": round(float(P[k, 0]), 4), "y": round(float(P[k, 1]), 4),
                     "t": r["title"], "f": r["folder"], "y_": r["year"],
-                    "p": r["path"], "c": int(lab[k]), "o": 1 if odd_flags[k] else 0,
+                    "p": r["path"], "c": int(lab[k]), "s": int(sub_lab[k]),
+                    "o": 1 if odd_flags[k] else 0,
                     "n": int(r["pages"] or 0),
                     "a": re.sub(r"\s+", " ", body)[:230]})
 
@@ -126,14 +160,45 @@ def build(lib, con, verbose=True):
         cl["dom"] = round(cnt / len(mem) * 100)
         cl["label"] = sub if (JUNKY.search(tt) or len(cl["terms"]) < 2) else tt
 
-    data = {"points": pts, "clusters": clusters}
+    # Sub-cluster labels, ranked by lift against the GLOBAL mean. A term sharing a
+    # word with the parent region's own label is dropped — otherwise a sub-label just
+    # repeats the name of the area it sits inside. Fewer than two survivors means the
+    # sub-cluster has nothing distinctive to say, so it stays quiet.
+    words = lambda s: set(re.findall(r"\w+", s.lower()))  # noqa: E731
+    parent_words = {c["id"]: words(c["label"]) for c in clusters}
+    subclusters = []
+    for sid in range(K2):
+        m = sub_lab == sid
+        if not m.any():
+            continue
+        parent = int(collections.Counter(lab[m].tolist()).most_common(1)[0][0])
+        pw = parent_words.get(parent, set())
+        lift = np.asarray(Xn[m].mean(axis=0)).ravel() - Xa
+        keep = []
+        for t in terms[np.argsort(-lift)[:40]]:
+            if len(t) <= 3 or JUNK.search(t) or (words(t) & pw):
+                continue
+            if any(t in s or s in t for s in keep):   # drop near-duplicate phrases
+                continue
+            keep.append(t)
+            if len(keep) == 2:
+                break
+        if len(keep) < 2:
+            continue
+        subclusters.append({"id": int(sid), "n": int(m.sum()),
+                            "parent": parent, "label": ", ".join(keep)})
+
+    data = {"points": pts, "clusters": clusters, "subclusters": subclusters}
     n_odd = sum(p["o"] for p in pts)
+    # Both of these land inside the page's <script> block, where titles, folder
+    # names and OCR'd body text are attacker-adjacent: they come from PDFs the user
+    # downloaded. Escape on the way in rather than trusting the content.
     html = (template()
-            .replace("__DATA__", json.dumps(data, separators=(",", ":"),
-                                            ensure_ascii=False))
+            .replace("__DATA__", _script_safe(
+                json.dumps(data, separators=(",", ":"), ensure_ascii=False)))
             .replace("__NPTS__", str(len(pts)))
             .replace("__NODD__", str(n_odd))
-            .replace("__LIBPATH__", lib.root))
+            .replace("__LIBPATH__", _js_string(lib.root)))
 
     with open(lib.topic_html, "w", encoding="utf-8") as f:
         f.write(html)
@@ -143,7 +208,7 @@ def build(lib, con, verbose=True):
         print("%d points, %d clusters, %d flagged as sitting in another area"
               % (len(pts), len(clusters), n_odd))
         for cl in clusters:
-            print("  [%4d] %s" % (cl["n"], cl["label"]))
+            print("  [%4d] %s" % (cl["n"], report.safe(cl["label"])))
     return 0
 
 

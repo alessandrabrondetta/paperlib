@@ -9,6 +9,7 @@ mtime, so edits and moves are caught too, not just new files.
 import os
 import sys
 
+from . import report
 from .db import connect, upsert
 from .extract import extract
 
@@ -67,7 +68,9 @@ def refresh(lib, con, rebuild=False, quiet=False, ocr_langs=("en",), workers=Non
         out = sys.stderr if quiet else sys.stdout
         print("%d file(s) could not be read:" % len(errors), file=out)
         for e in errors[:20]:
-            print("  ", e["path"], "->", e["error"], file=out)
+            # both the path and the exception text can carry PDF-derived bytes
+            print("  ", report.safe(e["path"]), "->", report.safe(e["error"]),
+                  file=out)
 
     open(lib.stale, "w").close()  # `paper like` refits its matrix on next use
     return len(todo), len(gone)

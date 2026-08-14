@@ -21,7 +21,7 @@ paper --library "__LIBPATH__" search "cognitive stability flexibility tradeoff"
 
 | command | what it does |
 |---|---|
-| `search "<query>"` | BM25 full-text ranked search. Title weighted 12×, abstract 3×, body 1×. |
+| `search "<query>"` | BM25 full-text ranked search. Title weighted 12×, authors 4×, abstract 3×, body 1×. |
 | `title "<query>"` | Match filenames only (filenames are the real paper titles). Use when the user names a paper. |
 | `like <N \| path \| "free text">` | TF-IDF nearest neighbours — "what else is there on this?" |
 | `show <N>` | Metadata + abstract of result N from the last search. |
@@ -29,15 +29,25 @@ paper --library "__LIBPATH__" search "cognitive stability flexibility tradeoff"
 | `where <N>` | The folder a paper lives in (`--full` for the whole path). |
 | `stats` | Counts, per-folder totals, duplicate check, list of PDFs with no text layer. |
 | `map` | Regenerate `_LIBRARY-MAP.md`'s tree and counts from disk. |
-| `topics` | Open the visual topic map (`--rebuild` to redraw). |
+| `topics` | Open the visual topic map. A snapshot — `--rebuild` to redraw (see below). |
 
 Add `--json` to `search`, `title`, `like`, `show`, `where` and `stats` for structured
 output — prefer it when you need to process results rather than show them.
 
-Every `search`/`title`/`like` compares the folder against the index first (a few ms)
-and indexes anything added, moved or deleted before answering — so the index is never
-stale and you do not need to run `index` after changing files. Use `--no-refresh` only
-if the user is mid-reorganisation.
+Every command that reads the index — `search`, `title`, `like`, `show`, `where`, `open`,
+`stats` — compares the folder against it first (a few ms) and indexes anything added,
+moved or deleted before answering, so the index is never stale and you do not need to run
+`index` after changing files. Use `--no-refresh` only if the user is mid-reorganisation.
+
+This means you can move a paper and immediately act on it: after a `mv`, `where <N>` and
+`open <N>` report the new location, and `show <N>` still resolves the paper by its
+filename even though its path changed.
+
+`topics` is the one exception. `_TOPIC-MAP.html` is a snapshot whose "Open the PDF" links
+are fixed paths, so they break when a paper moves — a move, not merely an addition, is
+what invalidates them. `paper topics` warns on stderr when the library has drifted from
+the map; if you have just reorganised anything, run `paper topics --rebuild` rather than
+handing the user a map with dead links.
 
 Flags on `search`/`title`: `-n 25` (more results), `--folder "<name>"`,
 `--since 2023`, `--recent` (sort by year), `--brief` (no snippets).
@@ -62,7 +72,10 @@ punctuation are safe.
    doubles as a check that it was filed in the right place.
 5. **Say what you searched.** Listing the query terms lets the user spot a missed
    synonym.
-6. **Know where the text came from.** Scanned papers are OCR'd at index time
+6. **The topic map is a snapshot** — its "Open the PDF" links are frozen paths. If
+   `paper topics` warns that it is out of date, say so and offer
+   `paper topics --rebuild` rather than telling the user to click through.
+7. **Know where the text came from.** Scanned papers are OCR'd at index time
    (`ocr = 1` in `--json` output); their text is searchable but may contain garbled
    words, so quote from them with care and open the PDF to confirm wording. `stats`
    lists papers that are still title-only.

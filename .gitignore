@@ -26,5 +26,9 @@ dist/
 # macOS
 .DS_Store
 
+# Per-machine Claude Code settings: records approved commands, so it contains local
+# absolute paths. The rest of .claude/ (skills, shared settings) is shareable.
+**/.claude/settings.local.json
+
 # Local working notes, not part of the published repo.
 NOTES.md

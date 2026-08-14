@@ -23,8 +23,10 @@ import sys
 from . import report, similar
 from .config import Library, find_library, write_config
 from .db import connect
+from .extract import md5_hasher
 from .index import auto, refresh, walk
-from .search import SEARCH_WEIGHTS, TITLE_WEIGHTS, remember, resolve, run
+from .search import (SEARCH_WEIGHTS, TITLE_WEIGHTS, remember, resolve, run,
+                     title_score, words)
 
 __version__ = "0.1.0"
 
@@ -99,9 +101,20 @@ def cmd_title(args):
     args.ocr_langs = _ocr_langs(args)
     con = auto(lib, args)
     q = " ".join(args.query)
-    rows = run(con, q, TITLE_WEIGHTS, args.n, args.folder, args.since, args.recent)
-    rows = [r for r in rows if r["rank"] < 0]  # drop rows the title never matched
-    remember(lib, rows)
+    # FTS only gathers candidates here — it tokenises and folds diacritics — and the
+    # filename does the ranking. See search.title_score for why not BM25. Over-fetch,
+    # because the row we want can sit well down the BM25 order.
+    rows = run(con, q, TITLE_WEIGHTS, max(args.n * 12, 150),
+               args.folder, args.since, args.recent)
+    qt = words(q)
+    scored = [(r, title_score(qt, r["title"])) for r in rows]
+    scored = [(r, s) for r, s in scored if s > 0]  # a query word is in the filename
+    if args.recent:
+        scored.sort(key=lambda rs: (rs[0]["year"] or "", rs[1]), reverse=True)
+    else:
+        scored.sort(key=lambda rs: rs[1], reverse=True)
+    rows = [r for r, _ in scored[:args.n]]
+    remember(lib, rows)  # the re-ranked list, so `show 2` means what was printed as 2
     report.results(lib, rows, q, True, args.json)
 
 
@@ -121,7 +134,8 @@ def cmd_like(args):
 
 def cmd_show(args):
     lib = _lib(args)
-    con = connect(lib)
+    args.ocr_langs = _ocr_langs(args)
+    con = auto(lib, args)
     row, _ = resolve(lib, con, args.target)
     if row is None:
         print("not found", file=sys.stderr)
@@ -131,7 +145,8 @@ def cmd_show(args):
 
 def cmd_where(args):
     lib = _lib(args)
-    con = connect(lib)
+    args.ocr_langs = _ocr_langs(args)
+    con = auto(lib, args)
     row, _ = resolve(lib, con, args.target)
     if row is None:
         print("not found", file=sys.stderr)
@@ -141,13 +156,14 @@ def cmd_where(args):
                           "abs_path": lib.abs(row["path"]),
                           "dir": os.path.dirname(lib.abs(row["path"]))})
         return
-    print(lib.abs(row["path"]) if args.full
+    print(report.safe(lib.abs(row["path"])) if args.full
           else report.folder_label(row["folder"]))
 
 
 def cmd_open(args):
     lib = _lib(args)
-    con = connect(lib)
+    args.ocr_langs = _ocr_langs(args)
+    con = auto(lib, args)
     row, _ = resolve(lib, con, args.target)
     if row is None:
         print("not found", file=sys.stderr)
@@ -159,12 +175,14 @@ def cmd_open(args):
         os.startfile(path)  # noqa: S606
     else:
         subprocess.run(["xdg-open", path])
-    print(row["path"])
+    print(report.safe(row["path"]))
 
 
 def cmd_stats(args):
     lib = _lib(args)
-    report.stats(lib, connect(lib), args.json)
+    args.ocr_langs = _ocr_langs(args)
+    # stats reports coverage counts, so a stale index defeats the point of the command
+    report.stats(lib, auto(lib, args), args.json)
 
 
 # --------------------------------------------------------------- maps
@@ -177,14 +195,58 @@ def cmd_map(args):
           % (os.path.basename(lib.map_md), what, total, nfold))
 
 
+STALE_MAP = ("the topic map is a snapshot, and papers have moved, been added or been "
+             "removed since it was drawn — some of its 'Open the PDF' links will no "
+             "longer resolve.\n  redraw it with `paper topics --rebuild`")
+
+
+def _library_sig(con):
+    """A fingerprint of every indexed path.
+
+    Deliberately not mtime or paper count: moving a paper changes neither, and a move
+    is precisely what breaks the map's file:// links.
+    """
+    h = md5_hasher()
+    for row in con.execute("SELECT path FROM docs ORDER BY path"):
+        h.update(row["path"].encode("utf-8"))
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _read_topic_sig(lib):
+    """The signature of the last drawn map, or None if there isn't one yet."""
+    try:
+        with open(lib.topic_sig, encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def _write_topic_sig(lib, con):
+    try:
+        with open(lib.topic_sig, "w", encoding="utf-8") as f:
+            f.write(_library_sig(con) + "\n")
+    except OSError:
+        pass  # losing the signature costs a warning, never the map itself
+
+
 def cmd_topics(args):
     from . import topics
     lib = _lib(args)
+    args.ocr_langs = _ocr_langs(args)
+    con = auto(lib, args)  # compare against the library as it is now, not as indexed
     if args.rebuild or not os.path.exists(lib.topic_html):
         print("drawing the map (this takes about a minute)…", flush=True)
-        rc = topics.build(lib, connect(lib))
+        rc = topics.build(lib, con)
         if rc:
             return rc
+        _write_topic_sig(lib, con)
+    else:
+        # No signature means a map drawn before this check existed. Stay quiet rather
+        # than cry wolf on upgrade; the next --rebuild records one.
+        was = _read_topic_sig(lib)
+        if was is not None and was != _library_sig(con):
+            print(report.c(STALE_MAP, report.YELLOW), file=sys.stderr)
     topics.open_in_browser(lib.topic_html)
     print(lib.topic_html)
 
@@ -324,6 +386,8 @@ def build_parser():
                           ("where", cmd_where, "which folder it lives in")):
         s = add(name, fn, hlp)
         s.add_argument("target", nargs="+")
+        s.add_argument("--no-refresh", action="store_true",
+                       help="skip the automatic index refresh")
         if name != "open":
             s.add_argument("--json", action="store_true")
         if name == "where":
@@ -331,12 +395,16 @@ def build_parser():
 
     st = add("stats", cmd_stats, "coverage, duplicates, blind spots")
     st.add_argument("--json", action="store_true")
+    st.add_argument("--no-refresh", action="store_true",
+                    help="skip the automatic index refresh")
 
     add("map", cmd_map, "regenerate _LIBRARY-MAP.md from disk")
 
     t = add("topics", cmd_topics, "open the visual topic map in a browser")
     t.add_argument("--rebuild", action="store_true",
                    help="redraw it from the index first")
+    t.add_argument("--no-refresh", action="store_true",
+                   help="skip the automatic index refresh")
 
     add("doctor", cmd_doctor, "what is installed and what is missing")
 
