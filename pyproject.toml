@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paperlib"
+version = "0.1.0"
+description = "An offline, terminal-first search engine for a folder of PDFs."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Alessandra Brondetta" }]
+keywords = ["pdf", "search", "bibliography", "research", "fts5", "cli"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Text Processing :: Indexing",
+]
+
+dependencies = [
+  "pymupdf>=1.23",
+  "scikit-learn>=1.1",
+  "scipy>=1.9",
+  "numpy>=1.22",
+]
+
+[project.optional-dependencies]
+# macOS only: in-process bridge to the built-in Vision OCR engine.
+ocr-macos = ["pyobjc-framework-Vision>=9.0", "pyobjc-framework-Quartz>=9.0"]
+
+[project.scripts]
+paper = "paperlib.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/alessandrabrondetta/paperlib"
+Issues = "https://github.com/alessandrabrondetta/paperlib/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paperlib"]
+# templates/ ships with the wheel: map_template.html and SKILL.md are data files
+# read at runtime via importlib.resources.

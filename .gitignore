@@ -1,0 +1,30 @@
+# The index and everything derived from it. Rebuilt by `paper index`.
+.papers/
+*.db
+*.npy
+*.npz
+*.pkl
+last-results.json
+tfidf.stale
+
+# Never commit the library itself.
+*.pdf
+_LIBRARY-MAP.md
+_TOPIC-MAP.html
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store
+
+# Local working notes, not part of the published repo.
+NOTES.md

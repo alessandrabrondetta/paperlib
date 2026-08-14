@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Papers library — topic map</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-1: #fcfcfb;
+    --surface-2: #f2f2f0;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #6f6e6a;
+    --rule: #dcdbd6;
+    --series-1: #2a78d6;
+    --status-critical: #d03b3b;
+    --cloud: #b9b8b2;
+    --cloud-strong: #8a8983;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface-1: #1a1a19;
+      --surface-2: #232322;
+      --text-primary: #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted: #9a998f;
+      --rule: #3a3a38;
+      --series-1: #3987e5;
+      --status-critical: #d03b3b;
+      --cloud: #4e4e4b;
+      --cloud-strong: #86857f;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-1: #1a1a19; --surface-2: #232322;
+    --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #9a998f;
+    --rule: #3a3a38; --series-1: #3987e5; --cloud: #4e4e4b; --cloud-strong: #7d7c76;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface-1); color: var(--text-primary);
+    font: 14px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 24px clamp(12px, 3vw, 40px) 60px;
+  }
+  h1 { font-size: 20px; margin: 0 0 2px; letter-spacing: -.01em; }
+  .sub { color: var(--text-secondary); margin: 0 0 18px; font-size: 13px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    margin-bottom: 12px;
+  }
+  input[type=search], select {
+    font: inherit; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 7px;
+    background: var(--surface-1); color: var(--text-primary); min-width: 190px;
+  }
+  input[type=search]:focus, select:focus { outline: 2px solid var(--series-1); outline-offset: 1px; }
+  label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary);
+    font-size: 13px; cursor: pointer; }
+  button {
+    font: inherit; padding: 7px 12px; border: 1px solid var(--rule); border-radius: 7px;
+    background: var(--surface-1); color: var(--text-primary); cursor: pointer;
+  }
+  button:hover { background: var(--surface-2); }
+  button[aria-pressed=true] { border-color: var(--series-1); color: var(--series-1); }
+  .count { color: var(--text-muted); font-size: 13px; margin-left: auto; }
+  .stage { position: relative; border: 1px solid var(--rule); border-radius: 10px;
+    background: var(--surface-1); overflow: hidden; }
+  canvas { display: block; width: 100%; height: 620px; cursor: crosshair; }
+  .tip {
+    position: absolute; pointer-events: none; max-width: 330px; padding: 8px 10px;
+    background: var(--surface-1); border: 1px solid var(--rule); border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0,0,0,.14); font-size: 12.5px; line-height: 1.42;
+    opacity: 0; transition: opacity .08s;
+  }
+  .tip b { display: block; font-weight: 600; margin-bottom: 2px; }
+  .tip .m { color: var(--text-muted); }
+  .hint { position: absolute; right: 10px; bottom: 8px; font-size: 11.5px;
+    color: var(--text-muted); pointer-events: none; }
+  .panel {
+    margin-top: 14px; border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px;
+    background: var(--surface-2); min-height: 74px;
+  }
+  .panel h2 { font-size: 15px; margin: 0 0 6px; }
+  .panel .meta { color: var(--text-secondary); font-size: 13px; }
+  .panel code { font-size: 12px; color: var(--text-secondary); word-break: break-all; }
+  .panel a { color: var(--series-1); }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 12px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--rule);
+    vertical-align: top; }
+  th { color: var(--text-secondary); font-weight: 600; }
+  td.f { color: var(--text-muted); font-size: 12px; }
+  .small-multiples { margin-top: 34px; }
+  .sm-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  .sm { border: 1px solid var(--rule); border-radius: 9px; padding: 8px 10px 10px;
+    background: var(--surface-1); cursor: pointer; }
+  .sm:hover { border-color: var(--series-1); }
+  .sm h3 { font-size: 12.5px; margin: 0 0 1px; font-weight: 600; }
+  .sm span { font-size: 11.5px; color: var(--text-muted); }
+  .sm canvas { height: 118px; margin-top: 5px; }
+  h2.section { font-size: 15px; margin: 0 0 4px; }
+  p.section { color: var(--text-secondary); font-size: 13px; margin: 0 0 12px; }
+  .note { color: var(--text-muted); font-size: 12.5px; margin-top: 26px; max-width: 78ch; }
+</style>
+</head>
+<body>
+<h1>Papers library — topic map</h1>
+<p class="sub">__NPTS__ papers placed by what they are about, not by where they are filed.
+Nearby dots share vocabulary. __NODD__ papers sit inside a region dominated by a different
+top-level folder — a hint they may be misfiled.</p>
+
+<div class="controls">
+  <input type="search" id="q" placeholder="Search title, author, year…" aria-label="Search title, author, year">
+  <select id="folder" aria-label="Highlight a folder">
+    <option value="">Highlight a folder…</option>
+  </select>
+  <label class="check"><input type="checkbox" id="odd"> Only papers sitting in another area (__NODD__)</label>
+  <button id="tableBtn" aria-pressed="false">Table view</button>
+  <button id="reset">Reset</button>
+  <span class="count" id="count"></span>
+</div>
+
+<div class="stage">
+  <canvas id="map" role="img" aria-label="Scatter plot of the papers library, positioned by topic similarity"></canvas>
+  <div class="tip" id="tip"></div>
+  <div class="hint">scroll to zoom · drag to pan · click a dot</div>
+</div>
+
+<div class="panel" id="panel">
+  <h2>Click a dot to see the paper</h2>
+  <div class="meta">Hovering shows the title; clicking pins it here with a link that opens the PDF.</div>
+</div>
+
+<div id="tableWrap" hidden></div>
+
+<section class="small-multiples">
+  <h2 class="section">One map per area</h2>
+  <p class="section">The same layout every time — only the highlighted papers change. Where an
+  area's dots are scattered rather than clumped, that folder spans several topics.</p>
+  <div class="sm-grid" id="sm"></div>
+</section>
+
+<p class="note">Positions come from the words in each paper (TF-IDF, reduced with SVD, laid out
+with t-SNE), so distance means shared vocabulary, not citation or quality. The axes have no
+units and no meaning — only the neighbourhoods do. Rebuild after adding papers by re-running
+the layout script.</p>
+
+<script>
+const DATA = __DATA__;
+const LIBPATH = "__LIBPATH__";
+const pts = DATA.points, clusters = DATA.clusters;
+const tops = [...new Set(pts.map(p => p.f.split("/")[0]))]
+  .map(f => [f, pts.filter(p => p.f.split("/")[0] === f).length])
+  .sort((a, b) => b[1] - a[1]);
+
+const sel = document.getElementById("folder");
+for (const [f, n] of tops) {
+  const o = document.createElement("option");
+  o.value = f; o.textContent = `${f} (${n})`; sel.appendChild(o);
+}
+
+const cv = document.getElementById("map"), ctx = cv.getContext("2d");
+const tip = document.getElementById("tip"), panel = document.getElementById("panel");
+const qEl = document.getElementById("q"), oddEl = document.getElementById("odd");
+const countEl = document.getElementById("count");
+let view = { k: 1, x: 0, y: 0 }, W = 0, H = 0, hi = null, pinned = null;
+
+const hay = p => (p._h ||= (p.t + " " + (p.a || "") + " " + p.f + " " + (p.y_ || "")).toLowerCase());
+function matches(p) {
+  const q = qEl.value.trim().toLowerCase();
+  if (q) {                       // every word must appear somewhere: "botvinick 2001"
+    const h = hay(p);
+    for (const w of q.split(/\s+/)) if (w && !h.includes(w)) return false;
+  }
+  if (sel.value && p.f.split("/")[0] !== sel.value) return false;
+  if (oddEl.checked && !p.o) return false;
+  return true;
+}
+const anyFilter = () => qEl.value.trim() || sel.value || oddEl.checked;
+
+function resize() {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  W = r.width; H = r.height;
+  cv.width = W * dpr; cv.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+const PAD = 34;
+const sx = p => PAD + p.x * (W - 2 * PAD) * view.k + view.x;
+const sy = p => PAD + (1 - p.y) * (H - 2 * PAD) * view.k + view.y;
+
+function css(n) { return getComputedStyle(document.body).getPropertyValue(n).trim(); }
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  const cloud = css("--cloud-strong"), accent = css("--series-1"),
+        crit = css("--status-critical"), muted = css("--text-muted"),
+        ink = css("--text-secondary"), surf = css("--surface-1");
+  const on = anyFilter();
+  let shown = 0;
+
+  for (const p of pts) {                                  // the cloud
+    if (on && matches(p)) { shown++; continue; }
+    ctx.beginPath(); ctx.arc(sx(p), sy(p), 3, 0, 6.284);
+    ctx.fillStyle = cloud; ctx.globalAlpha = on ? .45 : .8; ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  if (on) {                                               // the selection, on top
+    for (const p of pts) {
+      if (!matches(p)) continue;
+      ctx.beginPath(); ctx.arc(sx(p), sy(p), 4.5, 0, 6.284);
+      ctx.fillStyle = accent; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = surf; ctx.stroke();
+    }
+  }
+
+  if (!on && !oddEl.checked) {                             // cluster labels, collision-avoided
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "600 12px ui-sans-serif, -apple-system, sans-serif";
+    const placed = [];
+    const hits = (a) => placed.some(b =>
+      a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y);
+    for (const c of [...clusters].sort((a, b) => b.n - a.n)) {
+      const X = PAD + c.x * (W - 2 * PAD) * view.k + view.x;
+      const Y0 = PAD + (1 - c.y) * (H - 2 * PAD) * view.k + view.y;
+      if (X < -60 || X > W + 60 || Y0 < -30 || Y0 > H + 30) continue;
+      const w = ctx.measureText(c.label).width + 10;
+      let box = null;
+      for (const dy of [0, -17, 17, -34, 34, -51, 51]) {   // nudge vertically, then give up
+        const cand = { x: X - w / 2, y: Y0 + dy - 9, w, h: 18 };
+        if (!hits(cand)) { box = cand; break; }
+      }
+      if (!box) continue;
+      placed.push(box);
+      ctx.fillStyle = surf; ctx.globalAlpha = .82;
+      ctx.fillRect(box.x, box.y, box.w, box.h);
+      ctx.globalAlpha = 1; ctx.fillStyle = ink;
+      ctx.fillText(c.label, X, box.y + 9);
+    }
+  }
+
+  if (hi) {                                                // hovered / pinned marker
+    const p = hi;
+    ctx.beginPath(); ctx.arc(sx(p), sy(p), 7, 0, 6.284);
+    ctx.lineWidth = 2.5; ctx.strokeStyle = p.o ? crit : accent; ctx.stroke();
+  }
+  countEl.textContent = on ? `${shown} of ${pts.length} highlighted` : `${pts.length} papers`;
+}
+
+function nearest(mx, my) {
+  let best = null, bd = 15 * 15;
+  for (const p of pts) {
+    if (anyFilter() && !matches(p)) continue;
+    const dx = sx(p) - mx, dy = sy(p) - my, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+
+cv.addEventListener("mousemove", e => {
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const p = nearest(mx, my);
+  if (p !== hi) { hi = p || pinned; draw(); }
+  if (p) {
+    tip.innerHTML = `<b>${esc(p.t)}</b><span class="m">${esc(p.f)}${p.y_ ? " · " + p.y_ : ""}` +
+      `${p.o ? " · sits in another area" : ""}</span>`;
+    tip.style.opacity = 1;
+    tip.style.left = Math.min(mx + 14, r.width - 340) + "px";
+    tip.style.top = Math.max(my - 10, 4) + "px";
+  } else tip.style.opacity = 0;
+});
+cv.addEventListener("mouseleave", () => { tip.style.opacity = 0; hi = pinned; draw(); });
+cv.addEventListener("click", e => {
+  const r = cv.getBoundingClientRect();
+  const p = nearest(e.clientX - r.left, e.clientY - r.top);
+  if (!p) return;
+  pinned = hi = p; show(p); draw();
+});
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function show(p) {
+  const url = "file://" + encodeURI(LIBPATH + "/" + p.p);
+  panel.innerHTML =
+    `<h2>${esc(p.t)}</h2>
+     <div class="meta">${esc(p.f)}${p.y_ ? " · " + p.y_ : ""}${p.n ? " · " + p.n + " pages" : ""}
+     ${p.o ? ' · <strong style="color:var(--status-critical)">⚠ neighbours are in another area</strong>' : ""}</div>
+     <div class="row"><a href="${url}">Open the PDF</a>
+       <button id="cp">Copy <code>paper</code> command</button></div>
+     <div class="row"><code>${esc(p.p)}</code></div>`;
+  document.getElementById("cp").onclick = () => {
+    navigator.clipboard.writeText(`paper title "${p.t.slice(0, 60)}"`);
+    document.getElementById("cp").textContent = "Copied";
+  };
+}
+
+// pan / zoom
+let drag = null;
+cv.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; });
+window.addEventListener("mouseup", () => drag = null);
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  view.x = drag.vx + (e.clientX - drag.x); view.y = drag.vy + (e.clientY - drag.y); draw();
+});
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const f = Math.exp(-e.deltaY * 0.0016), k2 = Math.min(14, Math.max(1, view.k * f));
+  const real = k2 / view.k;
+  view.x = mx - (mx - view.x) * real; view.y = my - (my - view.y) * real; view.k = k2;
+  draw();
+}, { passive: false });
+
+// table view (identity never lives in the picture alone)
+const tableBtn = document.getElementById("tableBtn"), tw = document.getElementById("tableWrap");
+tableBtn.onclick = () => {
+  const open = tableBtn.getAttribute("aria-pressed") === "true";
+  tableBtn.setAttribute("aria-pressed", String(!open));
+  tw.hidden = open;
+  if (!open) renderTable();
+};
+function renderTable() {
+  const rows = pts.filter(p => !anyFilter() || matches(p))
+                  .sort((a, b) => a.t.localeCompare(b.t));
+  const cap = rows.slice(0, 400);
+  tw.innerHTML = `<table><thead><tr><th>Paper</th><th>Folder</th><th>Year</th></tr></thead><tbody>` +
+    cap.map(p => `<tr><td>${esc(p.t)}</td><td class="f">${esc(p.f)}</td><td>${p.y_ || ""}</td></tr>`).join("") +
+    `</tbody></table>` +
+    (rows.length > cap.length ? `<p class="note">Showing the first 400 of ${rows.length} — filter to narrow.</p>` : "");
+}
+
+for (const el of [qEl, sel, oddEl]) el.addEventListener("input", () => {
+  draw(); if (tableBtn.getAttribute("aria-pressed") === "true") renderTable();
+});
+document.getElementById("reset").onclick = () => {
+  qEl.value = ""; sel.value = ""; oddEl.checked = false;
+  view = { k: 1, x: 0, y: 0 }; pinned = hi = null;
+  panel.innerHTML = `<h2>Click a dot to see the paper</h2><div class="meta">Hovering shows the
+    title; clicking pins it here with a link that opens the PDF.</div>`;
+  draw(); if (tableBtn.getAttribute("aria-pressed") === "true") renderTable();
+};
+
+// small multiples — one single-series facet per top-level folder
+const smWrap = document.getElementById("sm");
+for (const [f, n] of tops) {
+  const card = document.createElement("div");
+  card.className = "sm";
+  card.innerHTML = `<h3>${esc(f)}</h3><span>${n} paper${n === 1 ? "" : "s"}</span><canvas></canvas>`;
+  card.onclick = () => { sel.value = f; sel.dispatchEvent(new Event("input"));
+                         window.scrollTo({ top: 0, behavior: "smooth" }); };
+  smWrap.appendChild(card);
+  const c = card.querySelector("canvas");
+  requestAnimationFrame(() => paintSmall(c, f));
+}
+function paintSmall(c, folder) {
+  const g = c.getContext("2d"), r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  c.width = r.width * dpr; c.height = r.height * dpr;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = r.width, h = r.height, pad = 7;
+  const X = p => pad + p.x * (w - 2 * pad), Y = p => pad + (1 - p.y) * (h - 2 * pad);
+  g.clearRect(0, 0, w, h);
+  for (const p of pts) {
+    const on = p.f.split("/")[0] === folder;
+    if (on) continue;
+    g.beginPath(); g.arc(X(p), Y(p), 1.1, 0, 6.284);
+    g.fillStyle = css("--cloud"); g.globalAlpha = .5; g.fill();
+  }
+  g.globalAlpha = 1;
+  for (const p of pts) {
+    if (p.f.split("/")[0] !== folder) continue;
+    g.beginPath(); g.arc(X(p), Y(p), 2, 0, 6.284);
+    g.fillStyle = css("--series-1"); g.fill();
+  }
+}
+
+window.addEventListener("resize", () => {
+  resize();
+  document.querySelectorAll(".sm").forEach((card, i) =>
+    paintSmall(card.querySelector("canvas"), tops[i][0]));
+});
+const mq = window.matchMedia("(prefers-color-scheme: dark)");
+mq.addEventListener("change", () => {
+  draw();
+  document.querySelectorAll(".sm").forEach((card, i) =>
+    paintSmall(card.querySelector("canvas"), tops[i][0]));
+});
+resize();
+</script>
+</body>
+</html>
