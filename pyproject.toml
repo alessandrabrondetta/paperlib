@@ -29,6 +29,8 @@ dependencies = [
 [project.optional-dependencies]
 # macOS only: in-process bridge to the built-in Vision OCR engine.
 ocr-macos = ["pyobjc-framework-Vision>=9.0", "pyobjc-framework-Quartz>=9.0"]
+# `pip install -e ".[dev]"` then `pytest`
+dev = ["pytest>=7"]
 
 [project.scripts]
 paper = "paperlib.cli:main"

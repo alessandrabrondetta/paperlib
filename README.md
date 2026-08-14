@@ -279,6 +279,19 @@ For anyone reading or changing it. One module per job, no framework, ~2,000 line
 
 `pdf.py` exists only to keep the PyMuPDF import in one place.
 
+Tests live in `tests/`, one per bug that actually happened, so none of them can come
+back quietly:
+
+```sh
+pip install -e ".[dev]"
+pytest
+```
+
+Most of the fiddly logic here is pure functions over strings — title scoring, query
+building, the repeated-line filter, the year and abstract heuristics — so the bulk of the
+suite needs no PDFs and no library, and runs in well under a second. The few tests that
+need an index build one from synthetic rows rather than real files.
+
 ## Requirements
 
 Python 3.9+, and a Python whose SQLite was built with FTS5 (the python.org installer,
